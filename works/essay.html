@@ -498,13 +498,23 @@
     // ========== 解析器 ==========
     (function(){
         // 正则表达式
-        const CHAPTER_START = /^--- 第 (\d+) ---$/;
-        const DIVIDER_LINE = /^--- 分割线 ---$/;
+
+        // 块字符：用于匹配被遮挡/脱敏的数字，按实际文件里的占位符增删
+        // 例如 █ ■ □ ▢
+
+        // 块字符：FULL BLOCK █、BLACK SQUARE ■、WHITE SQUARE □
+        // 文件里 "--- 第 █ █ ---" 和 "本题做于 █ █ 岁" 的块字符之间带空格
+        const CHAPTER_START = /^---\s*第\s*(\d+|[█■□](?:\s*[█■□])*)\s*---$/;
+        const DIVIDER_LINE = /^---\s*分割线\s*---$/;
         const NUMBER_ITEM = /^(\d+)\.$/;
-        // 年龄正则：支持 "12 岁" 或 "13 ( 14 ) 岁" 等多种格式
-        const AGE_LINE = /^本题做于\s*(\d+(?:\s*\(?\s*\d+\s*\)?)?)\s*岁$/;
-        const TITLE_LINE = /^《(.+?)》$/;
-        const RAW_TITLE_LINE = /^《(.+?)》（原题：(.+?)）$/;
+
+        // 年龄：12 岁 / 13 ( 14 ) 岁 / █ █ 岁
+        // 括号成对出现，支持全角（）和半角()，内部允许空白
+        const AGE_LINE = /^本题做于\s*((?:\d+|[█■□](?:\s*[█■□])*)(?:\s*[（(]\s*(?:\d+|[█■□](?:\s*[█■□])*)\s*[）)])?)\s*岁$/;
+
+        // 建议 RAW 在前判断；虽然 $ 互斥、顺序不影响结果，但语义更清楚
+        const RAW_TITLE_LINE = /^《([^《》]+)》[（(]原题[：:](.+)[）)]$/;
+        const TITLE_LINE = /^《([^《》]+)》$/;
 
         const VERNACULAR_MARKER = "--- 白话文版（重述） ---";
         const OTHER_VERNACULAR = "--- 本文重述 ---";
@@ -554,9 +564,16 @@
 
                     const m = CHAPTER_START.exec(stripped);
                     if (m) {
+                        if (m[1].match(/^\d+$/)) {
+                            number = parseInt(m[1]);
+                        } else {
+                            // 编号被遮挡：取上一个普通章节的编号 +1
+                            const prevNormal = result.chapters.filter(c => c.type === 'normal').pop();
+                            number = (prevNormal && Number.isInteger(prevNormal.number) ? prevNormal.number : 0) + 1;
+                        }
                         currentChapter = {
                             type: "normal",
-                            number: parseInt(m[1]),
+                            number: number,
                             age: null,
                             ageDisplay: "",
                             title: null,
@@ -659,7 +676,7 @@
                 const m = AGE_LINE.exec(line.trim());
                 if (m) {
                     let ageRaw = m[1].trim();
-                    // 处理类似 "13 ( 14 )" 的格式，显示为 "13 (14)"
+                    // 处理类似 "XX ( XX )" 的格式，显示为 "XX (XX)"
                     ageRaw = ageRaw.replace(/\s*\(\s*(\d+)\s*\)/, ' ($1)');
                     chapter.age = ageRaw;
                     chapter.ageDisplay = ageRaw;
@@ -761,7 +778,6 @@
     // ========== Vue 应用 ==========
     const { createApp, ref, onMounted, nextTick } = Vue;
 
-    // 完整的源文本
     const FALLBACK_TEXT = `Unknow`;
 
     createApp({
